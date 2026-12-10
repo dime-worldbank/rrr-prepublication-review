@@ -1,0 +1,45 @@
+# ========================
+# Review work (never commit: may contain PII or unpublished material)
+# ========================
+# Zips, Metadata Editor JSON, unzipped packages, _scans/ outputs
+packages/
+# Per-package review reports and _LOG.md
+reports/
+# Package files dropped loose in the repo by mistake
+*.zip
+*.7z
+*.dta
+*.sav
+*.rds
+*.RData
+*.rda
+*.xlsx
+*.xls
+*.csv
+
+# ========================
+# Python
+# ========================
+__pycache__/
+*.py[cod]
+
+# ========================
+# R (history can echo data values)
+# ========================
+.Rhistory
+.Rproj.user/
+.RData
+
+# ========================
+# Claude Code (personal settings)
+# ========================
+.claude/settings.local.json
+
+# ========================
+# OS / editors
+# ========================
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
