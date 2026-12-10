@@ -9,7 +9,7 @@ Claude-assisted **final check before a package goes live** on the
   (data statement vs access types vs tags), against the zip contents, and against the reproducibility report.
 
 ## How to use
-1. Put `<ID>.zip` and the Metadata Editor export `<ID>.json` in `~/Downloads` (or `packages/_inbox/`).
+1. Put `<ID>.zip` and the Metadata Editor export `<ID>.json` in `~/Downloads` (or `packages/`).
 2. Open Claude Code in this folder and type **`/review 768`** (the number is enough).
 3. Claude runs `scripts/prep.py`, which sets up `packages/<ID>/v<N>/` and runs every scanner, then does the
    manual checks and writes `reports/review_<ID>.md`. It also adds a row to `reports/_LOG.md`.
