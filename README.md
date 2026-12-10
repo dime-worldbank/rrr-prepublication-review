@@ -38,5 +38,3 @@ python3 scripts/prep.py 768            # or the full ID; --version N, --force, -
 
 The scripts are a first pass only. Every FAIL/WARN is confirmed by hand, and free text, PDFs and the README are read
 by a person (or by Claude) before the verdict is given.
-
-For packages that are **already published**, use the post-publication PII review in `~/Downloads/PIII/` instead.
