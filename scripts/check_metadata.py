@@ -406,7 +406,7 @@ def check_package(root, idno, pd, cats):
         hit = base.get(os.path.basename(f).lower())
         if hit:
             try:
-                line = open(os.path.join(root, hit[0]), errors="ignore").read().splitlines()[int(ln) - 1]
+                line = open(os.path.join(root, hit[0]), encoding="utf-8", errors="ignore").read().splitlines()[int(ln) - 1]
                 ok = re.search(r"(?i)(cd |global|setwd|here|root|path|dir|=)", line)
                 add("J3.5", "PASS" if ok else "WARN", f"line {ln} of {f}: {line.strip()[:90]!r}")
             except Exception:
@@ -491,7 +491,7 @@ def main():
             L += [f"## {st}"] + [f"- **{c}** {m}" for c, _, m in rs] + [""]
     if a.out:
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-        open(a.out, "w").write("\n".join(L))
+        open(a.out, "w", encoding="utf-8").write("\n".join(L))
         print("wrote", a.out)
     print(L[6])
     for r in sorted(results, key=key):

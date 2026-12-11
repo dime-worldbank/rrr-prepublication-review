@@ -4,6 +4,10 @@
 # For each file: dimensions, variables + labels, flagged variable names, every string column
 # (unique count, MASKED examples, regex hits over ALL rows), large value-label sets, and
 # a uniqueness check on common quasi-identifiers. Output is masked; never prints full values.
+# Also: "HIT namelike" (columns whose values look like personal names), "HIT name_sa" (Sureshbhai/Geetaben),
+# "ID + PLACE" per file, a CROSS-FILE LINKS section (same-study files sharing an ID that carry different place
+# columns), and a SCAN STATUS section listing every file/sheet that was NOT fully scanned. Errors are caught per
+# column, and non-UTF-8 text is read as latin1, so one bad column or byte no longer stops the scan of a file.
 # Free text still has to be read by hand. This script only points you to where to look.
 
 suppressMessages({ library(haven); library(readxl); library(data.table) })
@@ -22,6 +26,15 @@ mask <- function(x) {
   }, "", USE.NAMES = FALSE)
 }
 
+# Strings that are not valid UTF-8 (old Stata files, latin1 CSVs) are converted from latin1, so one bad byte
+# cannot stop the scan of a file.
+to_utf8 <- function(x) {
+  x <- as.character(x)
+  bad <- !is.na(x) & !validUTF8(x)
+  x[bad] <- iconv(x[bad], "latin1", "UTF-8", sub = "?")
+  x
+}
+
 pats <- c(
   email   = "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}",
   phone   = "(\\+?\\d{1,3}[ -]?)?\\(?\\d{2,4}\\)?[ -]?\\d{3,4}[ -]?\\d{3,4}\\b",
@@ -32,34 +45,54 @@ pats <- c(
   aadhaar = "\\b\\d{4} ?\\d{4} ?\\d{4}\\b",
   ssn_us  = "\\b\\d{3}-\\d{2}-\\d{4}\\b",
   honor   = "\\b(Mr|Mrs|Ms|Miss|Dr|Sr|Sra|Srta|Don|Doña|Lic|Ing|Madam|Sir)\\.? [A-Z][a-z]+",
+  name_sa = "(?i)\\b[a-z]{3,}(bhai|behn|ben)\\b",  # South Asian name suffixes: Sureshbhai, Geetaben
   namekw  = "(?i)\\b(my name is|name is|se llama|mi nombre|su nombre|nombre:)",
   address = "(?i)\\b(calle|avenida|av\\.|colonia|col\\.|street|st\\.|road|rd\\.|house no|casa no|manzana|lote|barrio)\\b"
 )
-flag_re <- "(?i)(name|nomb|apellido|phone|tel|cel|mobile|movil|whats|email|mail|correo|address|direcc|domicil|calle|village|aldea|locali|gps|lat|lon|coord|birth|dob|nacim|fecha_?nac|curp|rfc|nss|cnic|aadhaar|ssn|passport|national_?id|imei|sim|device|ip_?addr|ipaddress|recipient|firstname|lastname|school|escuela|clinic|enumer|interviewer|supervisor)"
+flag_re <- "(?i)(name|nomb|apellido|phone|tel|cel|mobile|movil|whats|email|mail|correo|address|direcc|domicil|calle|village|aldea|locali|gps|lat|lon|coord|birth|dob|nacim|fecha_?nac|curp|rfc|nss|cnic|aadhaar|ssn|passport|national_?id|imei|sim|device|ip_?addr|ipaddress|recipient|firstname|lastname|school|escuela|clinic|enumer|interviewer|supervisor|member|roster|benlist|benef|direction|landmark|mother|father|spouse|husband|wife|relative|contact|friend|neighbo|peer|nickname)"
 free_re <- "(?i)(other|otro|otra|specify|especif|_os$|_oth|comment|coment|note|nota|remark|observ|reason|razon|descr|_txt|text|detalle)"
+# Values that look like personal names: 2-4 capitalised words ("Jean Bosco", "MARIA LOPEZ").
+name_re <- "^\\s*([A-Z][a-z'-]+|[A-Z][A-Z'-]+)(\\s+([A-Z][a-z'-]+|[A-Z][A-Z'-]+)){1,3}\\s*$"
+# Cross-file linkage: ID columns and place columns, collected over all files and compared at the end.
+id_re  <- "(?i)^(id|hhid\\d*|pid|caseid|uuid|key|childid|youthid|studentid|respondent\\w*|anon_id|id_\\w+|\\w+_id|\\w+id\\d?)$"
+geo_re <- "(?i)(village|^vill_|aldea|block|^camp|campname|township|villagetract|^cell$|cell_?(str|name)|^ward|landmark|direction|address|locali|settlement|neighbou?rhood|barrio|colonia|parish|commune|hamlet)"
+# Links are compared within one study. By default the whole package is one study. A package that bundles other
+# replication packages (each in a subfolder with its own README and code) is split into those subfolders, so
+# unrelated studies that happen to use the same ID name (hhid, key) are not linked. Set in study_dirs below.
+study_dirs <- character(0)
+study_of <- function(p) {
+  d <- dirname(p); best <- "(whole package)"
+  while (!(d %in% c(".", "", "/"))) { if (d %in% study_dirs) best <- d; d <- dirname(d) }
+  best  # the shallowest study folder above the file
+}
+links <- list()
+status <- list()  # files/sheets not fully scanned
 
 scan_df <- function(d, label) {
   cat("\n=====", label, "|", nrow(d), "rows x", ncol(d), "cols\n")
-  for (v in names(d)) if (is.character(d[[v]])) d[[v]] <- iconv(d[[v]], "", "UTF-8", sub = "?")
-  names(d) <- iconv(names(d), "", "UTF-8", sub = "?")
+  for (v in names(d)) if (is.character(d[[v]])) d[[v]] <- to_utf8(d[[v]])
+  names(d) <- to_utf8(names(d))
   if (!ncol(d)) return(invisible())
+  labs <- vapply(d, function(x) { l <- attr(x, "label"); if (is.null(l)) "" else to_utf8(paste(l, collapse = " ")) }, "")
   for (v in names(d)) {
-    x <- d[[v]]; lab <- attr(x, "label"); if (is.null(lab)) lab <- ""
+    x <- d[[v]]
     cls <- if (is.character(x)) "STR" else class(x)[1]
-    cat(sprintf("  %-30s %-14s u=%-7d %s\n", v, cls, length(unique(x)), substr(lab, 1, 70)))
+    cat(sprintf("  %-30s %-14s u=%-7d %s\n", v, cls, length(unique(x)), substr(labs[[v]], 1, 70)))
   }
-  fl <- names(d)[grepl(flag_re, names(d), perl = TRUE) |
-                   vapply(d, function(x) isTRUE(grepl(flag_re, paste0("", attr(x, "label")), perl = TRUE)), TRUE)]
+  fl <- names(d)[grepl(flag_re, names(d), perl = TRUE) | grepl(flag_re, labs, perl = TRUE)]
   cat("  -- FLAGGED variable names/labels:", if (length(fl)) paste(fl, collapse = ", ") else "none", "\n")
   sv <- names(d)[vapply(d, is.character, TRUE)]
   cat("  -- string columns:", length(sv), "\n")
-  for (v in sv) {
+  col_err <- character(0)
+  for (v in sv) tryCatch({
     x <- d[[v]]; x <- x[!is.na(x) & nzchar(trimws(x))]
     u <- unique(x)
-    ft <- grepl(free_re, v, perl = TRUE) || (length(u) > 20 && mean(nchar(u)) > 25)
-    cat(sprintf("  ## %s | non-empty=%d unique=%d meanlen=%.0f%s\n", v, length(x), length(u),
-                if (length(u)) mean(nchar(u)) else 0, if (ft) " | FREE TEXT -> read by hand" else ""))
-    if (length(u)) cat("     examples:", paste(mask(head(u, 8)), collapse = " | "), "\n")
+    ml <- if (length(u)) mean(nchar(u, allowNA = TRUE), na.rm = TRUE) else 0
+    ft <- grepl(free_re, v, perl = TRUE) || (length(u) > 20 && isTRUE(ml > 25))
+    cat(sprintf("  ## %s | non-empty=%d unique=%d meanlen=%.0f%s\n", v, length(x), length(u), ml,
+                if (ft) " | FREE TEXT -> read by hand" else ""))
+    if (length(u)) {
+    cat("     examples:", paste(mask(head(u, 8)), collapse = " | "), "\n")
     numlike <- grepl("^\\s*-?\\d*[.,]\\d+([eE][-+]?\\d+)?\\s*$|^\\s*-?\\d+([eE][-+]?\\d+)\\s*$", u, perl = TRUE)
     for (p in names(pats)) {
       h <- grepl(pats[[p]], u, perl = TRUE)
@@ -70,6 +103,25 @@ scan_df <- function(d, label) {
       }
       if (any(h)) cat(sprintf("     HIT %-8s %d unique values, e.g. %s\n", p, sum(h), paste(mask(head(u[h], 3)), collapse = " | ")))
     }
+    if (length(u) >= 15) {
+      nl <- mean(grepl(name_re, u, perl = TRUE))
+      if (nl > 0.3) cat(sprintf("     HIT namelike %.0f%% of %d unique values look like personal names, e.g. %s\n",
+                                100 * nl, length(u), paste(mask(head(u[grepl(name_re, u, perl = TRUE)], 3)), collapse = " | ")))
+    }
+    }
+  }, error = function(e) col_err <<- c(col_err, paste0(v, " (", conditionMessage(e), ")")))
+  if (length(col_err)) {
+    cat(sprintf("  !! COLUMN ERRORS in %d of %d string columns -> check by hand: %s\n", length(col_err), length(sv),
+                paste(head(col_err, 10), collapse = "; ")))
+    status[[label]] <<- sprintf("%d of %d string columns not scanned", length(col_err), length(sv))
+  }
+  # ID + place columns, for the cross-file check at the end
+  ids <- names(d)[grepl(id_re, names(d), perl = TRUE)]
+  geo <- names(d)[grepl(geo_re, names(d), perl = TRUE) | grepl(geo_re, labs, perl = TRUE)]
+  geo <- geo[vapply(geo, function(v) length(unique(d[[v]])) >= 20, TRUE)]
+  if (length(ids) && length(geo)) {
+    cat("  -- ID + PLACE in one file: ids [", paste(ids, collapse = ", "), "] places [", paste(geo, collapse = ", "), "]\n")
+    links[[label]] <<- list(ids = ids, geo = geo)
   }
   # numeric columns that look like phones / national IDs
   for (v in names(d)[vapply(d, is.numeric, TRUE)]) {
@@ -85,7 +137,7 @@ scan_df <- function(d, label) {
     }
   }
   for (v in names(d)) {
-    l <- attr(d[[v]], "labels")
+    l <- attr(d[[v]], "labels"); if (!is.null(l)) names(l) <- to_utf8(names(l))
     if (!is.null(l) && length(l) > 12) {
       hit <- grepl(paste(pats[c("email", "honor")], collapse = "|"), names(l), perl = TRUE, useBytes = TRUE)
       cat(sprintf("  -- VALUE LABELS %s: %d labels: %s%s\n", v, length(l), paste(mask(head(names(l), 6)), collapse = " | "),
@@ -111,7 +163,8 @@ read_any <- function(f) {
       if (mb > max_mb) {
         nm <- names(read_dta(f, n_max = 0))
         list(main = read_dta(f, n_max = 200000), note = sprintf("LARGE (%.0f MB): first 200,000 rows only of %d cols", mb, length(nm)))
-      } else list(main = read_dta(f))
+      } else tryCatch(list(main = read_dta(f)),
+                      error = function(e) list(main = read_dta(f, encoding = "latin1"), note2 = "read as latin1"))
     } else if (ext %in% c("sav", "por")) list(main = read_spss(f))
     else if (ext == "sas7bdat") list(main = read_sas(f))
     else if (ext %in% c("csv", "tsv", "txt")) {
@@ -136,14 +189,54 @@ fs <- fs[!grepl("(data_hash_report|comparison_report|variable_inventory)\\.csv$"
 txt <- list.files(root, pattern = "\\.txt$", recursive = TRUE, full.names = TRUE, ignore.case = TRUE)
 txt <- txt[!grepl("/(ado|renv)/|LICENSE|RIDER|requirements", txt, ignore.case = TRUE) & file.size(txt) > 5000]
 fs <- c(fs, txt)
+# study folders: subfolders (not the root) that hold their own README and have code files somewhere beneath them
+rd <- unique(dirname(list.files(root, pattern = "readme", recursive = TRUE, ignore.case = TRUE)))
+code <- list.files(root, pattern = "\\.(do|r|py|m|jl|sas|ipynb)$", recursive = TRUE, ignore.case = TRUE)
+code <- code[!grepl("(^|/)(ado|adofiles|renv)/", code)]
+study_dirs <- rd[rd != "." & vapply(rd, function(d) any(startsWith(code, paste0(d, "/"))), TRUE)]
 cat("PII data scan of", root, "\n", length(fs), "data files\n", format(Sys.time()), "\n")
 for (f in fs) {
   rel <- sub(paste0("^", gsub("([][{}()+*^$|\\\\?.])", "\\\\\\1", root), "/?"), "", f)
   r <- read_any(f)
-  if (!is.null(r$note)) cat("\n=====", rel, "| NOTE:", r$note, "\n")
-  for (nm in setdiff(names(r), "note")) if (is.data.frame(r[[nm]]))
-    tryCatch(scan_df(as.data.frame(r[[nm]]), if (nm == "main") rel else paste0(rel, " [", nm, "]")),
-             error = function(e) cat("\n  !! SCAN ERROR in", rel, nm, ":", conditionMessage(e), "-> check by hand\n"))
+  if (!is.null(r$note)) {
+    cat("\n=====", rel, "| NOTE:", r$note, "\n")
+    if (grepl("COULD NOT OPEN|LARGE|not handled|read by hand|class", r$note)) status[[rel]] <- r$note
+  }
+  for (nm in setdiff(names(r), c("note", "note2"))) if (is.data.frame(r[[nm]])) {
+    lab <- if (nm == "main") rel else paste0(rel, " [", nm, "]")
+    tryCatch(scan_df(as.data.frame(r[[nm]]), lab),
+             error = function(e) {
+               cat("\n  !! SCAN ERROR in", rel, nm, ":", conditionMessage(e), "-> check by hand\n")
+               status[[lab]] <<- paste("scan stopped:", conditionMessage(e))
+             })
+  }
 }
+
+# Cross-file check: a place column in one file and another place column in a second file that share an ID can be
+# merged into a combination the files do not show alone (e.g. home village in one file + camp block in another).
+cat("\n\n===== CROSS-FILE LINKS (ID shared by files with different place columns; check the merged combination by hand)\n")
+nlink <- 0
+if (length(links)) {
+  studies <- vapply(names(links), study_of, "")
+  for (st in unique(studies)) {
+    lk <- links[studies == st]
+    for (id in unique(unlist(lapply(lk, `[[`, "ids")))) {
+      fsid <- names(lk)[vapply(lk, function(x) id %in% x$ids, TRUE)]
+      if (length(fsid) < 2) next
+      geos <- lapply(lk[fsid], `[[`, "geo")
+      # report only if some file adds a place column that another file sharing the ID does not have
+      if (!any(vapply(geos, function(g) length(setdiff(unique(unlist(geos)), g)) > 0, TRUE))) next
+      nlink <- nlink + 1
+      short <- if (st %in% study_dirs) substring(fsid, nchar(st) + 2) else fsid
+      cat(sprintf("  LINK on %s: %s\n", id, paste(sprintf("%s [%s]", short,
+                  vapply(geos, paste, "", collapse = ", ")), collapse = " + ")))
+      cat(sprintf("     (study: %s)\n", st))
+    }
+  }
+}
+if (!nlink) cat("  none\n")
+
+cat("\n===== SCAN STATUS:", length(status), "files/sheets NOT FULLY SCANNED (check these by hand)\n")
+for (s in names(status)) cat("  NOT FULLY SCANNED:", s, "--", status[[s]], "\n")
 sink()
 cat("wrote", out, "\n")

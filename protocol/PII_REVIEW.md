@@ -25,6 +25,13 @@ evidence.**
 Types: .dta .sav .por .csv .tsv .txt .xlsx .xls .xlsm (every sheet) .rds .RData/.rda .parquet .json
 .sas7bdat .shp/.dbf .gpkg .geojson .kml.
 
+First read the **SCAN STATUS** section at the end of `data_scan.txt`. Every file listed there was not fully
+scanned by the script: open it by hand, or write "Not checked". Then read **CROSS-FILE LINKS**: test whether the
+merged place columns make records unique (e.g. home village in one file + camp block in another).
+When the authors say something was removed (in their reply to an earlier review, the README or a de-identification
+log, if they shared one), check the data itself, and look for other copies of the same variables (raw files, CSV
+exports, separate lookup files).
+
 For each file:
 - List the variables with labels (the scanner does this).
 - For **every string variable**: count unique values, look at masked examples, and regex-scan **all rows** for
