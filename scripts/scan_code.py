@@ -75,7 +75,7 @@ def main():
             if ext == ".csv" and os.path.getsize(full) > 2_000_000:
                 continue  # data, handled by scan_data.R
             try:
-                text = open(full, errors="ignore").read()
+                text = open(full, encoding="utf-8", errors="ignore").read()
             except Exception:
                 continue
             if SKIP_DIRS.search(rel.replace(os.sep, "/")):
@@ -148,7 +148,7 @@ def main():
     txt = "\n".join(L)
     if a.out:
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-        open(a.out, "w").write(txt)
+        open(a.out, "w", encoding="utf-8").write(txt)
         print("wrote", a.out)
     print(L[2])
 

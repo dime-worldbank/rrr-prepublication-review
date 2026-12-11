@@ -92,13 +92,13 @@ def package_root(dest):
 def run(cmd, out_txt, timeout=3600):
     t = time.time()
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=REPO)
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=REPO)
         ok = p.returncode == 0
         err = (p.stderr or "").strip()
     except Exception as e:  # noqa: BLE001
         ok, err = False, str(e)
     if err:
-        with open(out_txt, "w") as fh:
+        with open(out_txt, "w", encoding="utf-8") as fh:
             fh.write(err + "\n")
     return ok, time.time() - t, err
 
@@ -185,7 +185,7 @@ def data_digest(path):
     if not os.path.exists(path):
         return ["(data scan missing)"]
     keep = re.compile(r"HIT |FREE TEXT|-- NUMERIC|-- GPS\?|\[HIT \d+\]|COULD NOT OPEN|LARGE|not handled|read by hand|SCAN ERROR|"
-                      r"-- FLAGGED variable names/labels: (?!none)|QUASI-ID")
+                      r"-- FLAGGED variable names/labels: (?!none)|QUASI-ID|COLUMN ERRORS|ID \+ PLACE|LINK on |NOT FULLY SCANNED")
     out, cur, nfiles, cur_str, cur_printed = [], None, 0, None, False
     for line in open(path, encoding="utf-8", errors="replace"):
         line = line.rstrip("\n")
@@ -246,7 +246,7 @@ def main():
 
     steps = []
     if zp:
-        with open(os.path.join(scans, "zip_listing.txt"), "w") as fh:
+        with open(os.path.join(scans, "zip_listing.txt"), "w", encoding="utf-8") as fh:
             subprocess.run(["unzip", "-l", zp], stdout=fh, text=True)
         r = subprocess.run(["unzip", "-q", "-o", zp, "-d", dest], capture_output=True, text=True)
         steps.append(("unzip", r.returncode in (0, 1), 0, r.stderr.strip()))
@@ -290,6 +290,17 @@ def main():
                  + (f" — {err.splitlines()[-1][:200]}" if (err and not ok) else ""))
     if a.skip_data:
         L.append("- scan_data.R: **skipped** (--skip-data)")
+    ds = os.path.join(scans, "data_scan.txt")
+    if os.path.exists(ds):
+        txt = open(ds, encoding="utf-8", errors="replace").read()
+        nfs = len(re.findall(r"^  NOT FULLY SCANNED:", txt, re.M))
+        nlink = len(re.findall(r"^  LINK on ", txt, re.M))
+        if nfs:
+            L.append(f"- **WARNING: {nfs} data files/sheets were NOT fully scanned** (read error, crash or size limit). "
+                     "PII in them was not checked by the script: see the end of data_scan.txt and check them by hand.")
+        if nlink:
+            L.append(f"- **{nlink} cross-file ID links** between files with different place columns: check the merged "
+                     "combination (end of data_scan.txt).")
     L += ["", "## Inventory",
           f"{total} files. By extension: " + ", ".join(f"{e} {n}" for e, n in by_ext.most_common(15)),
           "", f"**Data files ({len(data)}, excluding ado/renv):**"]
