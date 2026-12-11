@@ -1,5 +1,15 @@
 # rrr-prepublication-review
 
+## About this protocol
+
+This repository holds the protocol the World Bank Reproducibility team uses for the final pre-publication
+check of every package before it goes live on the Reproducible Research Repository (RRR). The check has two
+parts: a review for personally identifiable information (PII) in the data, code, documents and hidden files,
+and a consistency check of the package's metadata.
+
+This is a work in progress. We are still refining the protocol and the scripts as we review more packages.
+Feedback and suggestions are welcome: please open an issue or contact the team.
+
 Claude-assisted **final check before a package goes live** on the
 [Reproducible Research Repository](https://reproducibility.worldbank.org/). Two parts only:
 
